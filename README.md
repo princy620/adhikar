@@ -1,6 +1,6 @@
 # Adhikar
 
-**RTI filing agent:** a plain-language question becomes a print-ready Right to Information (RTI) application, and a 30-day reply clock starts.
+**RTI filing agent:** a plain-language question becomes a print-ready Right to Information (RTI) application that states the statutory 30-day reply deadline.
 
 Built for **Gemini 4 Sprints — Open Innovation / AI for India**.
 
@@ -10,11 +10,11 @@ Built for **Gemini 4 Sprints — Open Innovation / AI for India**.
 
 ## Overview
 
-1. A citizen describes what information they need in plain language.
-2. The agent identifies the relevant public authority from the curated directory, checks the statutory format and timelines from the RTI Act, 2005, and drafts a structured RTI application addressed to the Public Information Officer (PIO).
-3. A deterministic verifier ensures every section number, fee reference, and deadline comes directly from retrieved RTI Act text.
-4. Once confirmed, the citizen exports a print-ready PDF (`window.print()`), and a 30-day deadline record is tracked in Firestore.
-5. After day 30 without a recorded reply, a scheduled check triggers a first-appeal draft citing the original application.
+1. A citizen describes what information they need in plain language (with optional name, phone/email, and postal address).
+2. `main.py` runs a Gemini structured-output `Extract` call (`gemini-2.5-flash`, with 503 retry + `gemini-2.5-flash-lite` fallback) to validate RTI intent (`is_valid_rti`) and parse `information_sought`, `period`, and `is_life_or_liberty` in the citizen's language.
+3. The backend deterministically runs `identify_authority`, `check_format`, and `draft_application` against `data/authorities.json` and `data/rti_sections.jsonl`. (`tool.py` demonstrates the standalone Gemini function-calling tool declarations.)
+4. If `is_valid_rti` is false or no authority matches, the API returns a clarifying prompt instead of guessing.
+5. The citizen reviews the formatted letter (including Section 6(1) citation and Section 7(1) statutory 30-day / 48-hour life-or-liberty deadline text; no inline draft editing) and exports a print-ready PDF via `window.print()`. There is no stored 30-day reply clock or deadline tracker.
 
 **Design Rule:** The LLM writes and reasons; the verifier and the database decide what is true. Nothing shown to a citizen carries a section number, fee, or deadline that was not copied from a retrieved corpus chunk.
 
@@ -27,8 +27,11 @@ ADHIKAR_PROJECT/
 ├── data/
 │   ├── authorities.json       # Curated directory of public authorities & PIO addresses
 │   └── rti_sections.jsonl     # RTI Act, 2005 sections (Sections 6, 7, 19)
+├── main.py                    # FastAPI app + HTML/JS frontend + Gemini Extract & tool calls
 ├── make_corpus.py             # Generates data/rti_sections.jsonl
-├── tool.py                    # Gemini function-calling prototype (identify_authority, check_format, draft_application)
+├── tool.py                    # Standalone Gemini function-calling prototype
+├── ARCHITECTURE.md            # 1-page architecture overview
+├── TESTS.md                   # 10-question pre-demo test checklist
 ├── requirements.txt           # Python dependencies
 └── README.md
 ```
@@ -80,17 +83,15 @@ python make_corpus.py
 
 ---
 
-## Architecture & Planned Stack
+## Architecture & Current Stack
 
-| Layer | Choice | Purpose |
+| Layer | Choice | Status / Purpose |
 |---|---|---|
-| **Model** | Gemini API (`gemini-2.5-flash` / latest Flash) | Function calling + structured output |
-| **Backend** | Python 3.12 + FastAPI | API endpoints (`/ask`, `/confirm/{id}`, `/application/{id}`, `/cron/deadlines`) |
-| **State** | Firestore (Native mode) | Persists applications, `filed_on`, and `appeal_due` (`filed_on + 30 days`) |
-| **Knowledge Base** | `data/rti_sections.jsonl` + `data/authorities.json` | Grounded RTI Act text & PIO directory |
-| **Frontend** | Single HTML page + vanilla JS | Ask → Review → Track flow + A4 print stylesheet |
-| **Scheduler** | Cloud Scheduler → `/cron/deadlines` | Daily check for day-30 first-appeal drafting |
-| **Hosting** | Cloud Run (`asia-south1`) | Public HTTPS service |
+| **Model** | Gemini API (`gemini-2.5-flash` + `gemini-2.5-flash-lite` fallback) | Structured output `Extract` in `main.py`; function-calling tool declarations in `tool.py` |
+| **Backend** | Python 3.12 + FastAPI | `GET /` and `POST /ask` |
+| **Knowledge Base** | `data/rti_sections.jsonl` + `data/authorities.json` | Grounded RTI Act text & 10-authority PIO directory |
+| **Frontend** | Single HTML page + vanilla JS | Question + optional applicant fields → Review → Print / Save PDF (no inline draft editing) |
+| **Hosting** | Local `uvicorn` (Cloud Run pending billing) | Demoed locally; no stored 30-day reply clock, Firestore, or Cloud Scheduler |
 
 ### Agent Tools
 

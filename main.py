@@ -1,9 +1,10 @@
-import os, json, re
+import os, json, re, time
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
+from google.genai.errors import ClientError, ServerError
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 auth = json.load(open(os.path.join(BASE, "data", "authorities.json"), encoding="utf-8"))
@@ -18,15 +19,32 @@ MODEL = os.environ.get("MODEL", "gemini-2.5-flash")
 def identify_authority(question: str) -> list[dict]:
     """Find the public authority most likely to hold the record asked about."""
     q = question.lower()
+    stop = {
+        "and", "of", "the", "for", "in", "to",
+        "hyderabad", "telangana", "state", "department", "corporation",
+        "board", "commissioner", "directorate", "greater", "metropolitan",
+        "south", "southern", "north", "office", "government", "authority",
+    }
+    rules = [
+        ("panchayat", ["panchayat", "gram", "village", "rural", "sarpanch", "mandal"], 5),
+        ("municipal", ["road", "garbage", "ward", "municipal", "drainage", "streetlight"], 3),
+        ("water", ["water", "supply", "sewerage", "borewell"], 3),
+        ("school", ["school", "education", "teacher", "student"], 3),
+        ("civil supplies", ["ration", "pds", "civil supplies", "राशन", "खाद्य"], 3),
+        ("power", ["electricity", "power", "current", "feeder", "transformer", "meter", "outage"], 3),
+        ("police", ["police", "fir", "complaint", "arrest", "detained", "custody", "challan"], 3),
+        ("medical", ["hospital", "clinic", "health", "medical", "doctor", "phc", "dmho"], 3),
+        ("collectorate", ["collector", "collectorate", "revenue", "mutation", "land record", "caste certificate", "tehsil"], 3),
+        ("income tax", ["income tax", "pan", "itr", "tds", "tax refund", "assessment"], 3),
+    ]
     hits = []
     for a in auth:
-        score = sum(1 for w in a["authority"].lower().split() if w in q)
-        if any(k in q for k in ["road", "garbage", "ward", "municipal"]) and "municipal" in a["authority"].lower():
-            score += 3
-        if any(k in q for k in ["water", "supply"]) and "water" in a["authority"].lower():
-            score += 3
-        if any(k in q for k in ["school", "education"]) and "school" in a["authority"].lower():
-            score += 3
+        name_l = a["authority"].lower()
+        words = [w for w in re.findall(r"[a-z]{3,}", name_l) if w not in stop]
+        score = sum(1 for w in words if re.search(rf"\b{re.escape(w)}\b", q))
+        for target, kws, weight in rules:
+            if target in name_l and any((re.search(rf"\b{re.escape(k)}\b", q) if k.isascii() else k in q) for k in kws):
+                score += weight
         if score:
             hits.append((score, a))
     hits.sort(key=lambda x: -x[0])
@@ -48,10 +66,20 @@ def check_format(authority_name: str) -> dict:
     }
 
 
-def draft_application(authority_name: str, information_sought: str, period: str) -> dict:
+def draft_application(
+    authority_name: str,
+    information_sought: str,
+    period: str,
+    applicant_name: str = "",
+    applicant_address: str = "",
+    applicant_contact: str = "",
+) -> dict:
     """Build the structured RTI application object."""
     match = next((a for a in auth if a["authority"].lower() == authority_name.lower()), auth[0])
     return {
+        "applicant_name": applicant_name.strip() or "[Your Full Name]",
+        "applicant_address": applicant_address.strip() or "[Your Postal Address / City]",
+        "applicant_contact": applicant_contact.strip() or "[Phone / Email (optional)]",
         "to": f"The Public Information Officer, {match['authority']}",
         "pio_address": match["address"],
         "subject": "Application under the Right to Information Act, 2005",
@@ -70,81 +98,233 @@ SYSTEM = (
 
 class Ask(BaseModel):
     question: str
+    applicant_name: str = ""
+    applicant_address: str = ""
+    applicant_contact: str = ""
 
 
 class Extract(BaseModel):
+    is_valid_rti: bool = True
     information_sought: list[str]
     period: str
+    is_life_or_liberty: bool = False
+
+
+URGENT_WORDS = ("life", "liberty", "arrest", "detained", "custody", "जीवन", "स्वतंत्रता", "गिरफ्तार")
+FALLBACK_MODEL = "gemini-2.5-flash-lite"
+
+
+def _extract_with_retry(q: str) -> Extract:
+    """Call Gemini Extract with one 1.5s retry on 503 ServerError, then fall back to flash-lite."""
+    prompt = (
+        "Extract the RTI request details from this citizen question. "
+        "Set is_valid_rti=false for casual greetings, nonsense, general-knowledge trivia, or extremely vague queries "
+        "with no specific location, department, or record requested (e.g., 'hello tell me how many road are there', "
+        "'what is the color of road in telangana', 'what is machine learning', 'train timings'). "
+        "Set is_valid_rti=true for real requests for government records, budgets, contracts, work status, "
+        "FIR/arrest memos, ration distribution, or public service details (including Hindi queries). "
+        "Write information_sought and period in the same language as the citizen question (do not translate). "
+        f"Set is_life_or_liberty=true only if the request concerns immediate life or personal liberty: {q}"
+    )
+    cfg = types.GenerateContentConfig(response_mime_type="application/json", response_schema=Extract)
+    for model_name, wait in ((MODEL, 1.5), (MODEL, 0.0), (FALLBACK_MODEL, None)):
+        try:
+            r = client.models.generate_content(model=model_name, contents=prompt, config=cfg)
+            return Extract.model_validate_json(r.text)
+        except ServerError:
+            if wait is None:
+                raise
+            if wait:
+                time.sleep(wait)
 
 
 @app.post("/ask")
 def ask(payload: Ask):
-    q = payload.question
+    q = payload.question.strip()
+    if not q:
+        return {"draft": None, "clarification": "Please enter your question first."}
 
-    cands = identify_authority(q)
-    top = cands[0] if cands else auth[0]
-    fmt = check_format(top["authority"])
+    try:
+        ex = _extract_with_retry(q)
+        if not ex.is_valid_rti:
+            return {
+                "draft": None,
+                "clarification": "Please specify the exact department/authority, location or ward, and record or timeframe you want under RTI.",
+            }
 
-    r = client.models.generate_content(
-        model=MODEL,
-        contents=f"Extract the RTI request details from this citizen question: {q}",
-        config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=Extract),
-    )
-    ex = Extract.model_validate_json(r.text)
+        cands = identify_authority(q)
+        if not cands:
+            return {
+                "draft": None,
+                "clarification": "No matching public authority found in our directory, or the question is too vague. Please specify the department/service (e.g., roads, water, school, electricity, police, ration/civil supplies) and locality.",
+            }
+        top = cands[0]
+        fmt = check_format(top["authority"])
 
-    draft = draft_application(top["authority"], "; ".join(ex.information_sought), ex.period)
-    draft["reply_period"] = fmt["reply_period"]
-    draft["urgent_period"] = fmt["urgent_period"]
+        draft = draft_application(
+            top["authority"],
+            "; ".join(ex.information_sought),
+            ex.period.strip() or "Not specified",
+            payload.applicant_name,
+            payload.applicant_address,
+            payload.applicant_contact,
+        )
+        draft["reply_period"] = fmt["reply_period"]
+        is_urgent = ex.is_life_or_liberty or any(w in q.lower() for w in URGENT_WORDS)
+        draft["urgent_period"] = fmt["urgent_period"] if is_urgent else None
+    except ServerError:
+        return JSONResponse(
+            status_code=503,
+            content={"error": "Gemini is temporarily busy — please try again in a few seconds."},
+        )
+    except ClientError as e:
+        if getattr(e, "code", None) == 429 or "RESOURCE_EXHAUSTED" in str(e) or "429" in str(e):
+            return JSONResponse(
+                status_code=429,
+                content={"error": "Rate limit reached — please wait about 1 minute and try again."},
+            )
+        return JSONResponse(status_code=502, content={"error": f"AI service error: {e}"})
+    except Exception as e:
+        return JSONResponse(status_code=502, content={"error": f"Backend error: {type(e).__name__}: {e}"})
 
-    chat = client.chats.create(
-        model=MODEL,
-        config=types.GenerateContentConfig(tools=[identify_authority, check_format, draft_application], system_instruction=SYSTEM),
-    )
-    answer = chat.send_message(q).text
-
-    return {"draft": draft, "answer": answer}
+    return {"draft": draft}
 
 
 PAGE = """<!doctype html>
-<html><head><meta charset="utf-8"><title>Adhikar</title>
+<html><head><meta charset="utf-8"><title>Adhikar — RTI Filing Assistant</title>
 <style>
-body{font-family:Georgia,serif;max-width:820px;margin:40px auto;padding:0 16px;line-height:1.5}
-textarea{width:100%;height:90px;font-size:16px;padding:10px}
-button{font-size:16px;padding:10px 18px;margin-top:10px;cursor:pointer}
-#out{margin-top:30px;border-top:1px solid #999;padding-top:20px;display:none}
-.small{color:#555;font-size:14px}
-@media print{.noprint{display:none}}
+:root{--bg:#f6f7f9;--card:#fff;--text:#1b1f23;--muted:#57606a;--border:#d0d7de;--accent:#0f4c81}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:32px 16px;line-height:1.55}
+.wrap{max-width:820px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:24px;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+h1{margin:0 0 4px 0;font-size:28px;letter-spacing:-.3px}
+.sub{color:var(--muted);font-size:14px;margin:0 0 16px 0}
+textarea,input{width:100%;font-family:inherit;font-size:15px;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:#fff}
+textarea{height:96px;resize:vertical}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.full{grid-column:1/-1}
+@media (max-width:600px){.grid{grid-template-columns:1fr}}
+button{font-family:inherit;font-size:15px;font-weight:600;padding:10px 18px;margin-top:14px;border:none;border-radius:6px;background:var(--accent);color:#fff;cursor:pointer}
+button:disabled{opacity:.65;cursor:not-allowed}
+.btn-sec{background:#24292f}
+.banner{display:none;margin-top:16px;padding:12px 14px;border-radius:8px;font-size:14px}
+.banner.warn{background:#fff8c5;border:1px solid #d4a72c;color:#4d3800}
+.banner.err{background:#ffebe9;border:1px solid #cf222e;color:#82071e}
+.urg-badge{display:none;margin-top:10px;padding:10px 12px;border-radius:6px;background:#ffebe9;border:1px solid #cf222e;color:#82071e;font-size:14px;font-weight:600}
+#out{display:none;margin-top:24px;background:#fff;border:1px solid var(--border);border-radius:10px;padding:32px;font-family:Georgia,serif;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+#out h3{margin:4px 0;font-size:18px}
+.meta{margin-top:22px;padding-top:12px;border-top:1px solid #e5e7eb}
+.small{color:var(--muted);font-size:13px}
+@media print{
+  body{background:#fff;padding:0;margin:0}
+  .wrap{max-width:100%}
+  .noprint{display:none !important}
+  #out{display:block;border:none;box-shadow:none;padding:0;margin:0;font-size:12pt}
+}
 </style></head>
 <body>
-<h1>Adhikar</h1>
-<p class="small">Apna sawaal likho - poora RTI application ban jaayega.</p>
-<textarea id="q" placeholder="How many roads were repaired in my ward last year and what did they cost?"></textarea>
-<button class="noprint" onclick="ask()">Draft my application</button>
-<div id="out">
-  <h3 id="to"></h3>
-  <p id="addr"></p>
-  <p><b>Subject:</b> <span id="subj"></span></p>
-  <p><b>Information sought:</b></p>
-  <ul id="items"></ul>
-  <p><b>Period:</b> <span id="period"></span></p>
-  <p class="small" id="cite"></p>
-  <p class="small">Reply due within <span id="rp"></span> (Section 7(1), RTI Act 2005). Fee as prescribed by the rules.</p>
-  <button class="noprint" onclick="window.print()">Print / Save PDF</button>
+<div class="wrap">
+  <div class="card noprint">
+    <h1>Adhikar</h1>
+    <p class="sub">Apna sawaal likho — poora print-ready RTI application ban jaayega.</p>
+    <textarea id="q" placeholder="How many roads were repaired in my ward last year and what did they cost?"></textarea>
+    <div class="grid">
+      <input id="name" placeholder="Applicant Full Name (optional)">
+      <input id="contact" placeholder="Phone or Email (optional)">
+      <input id="uaddr" class="full" placeholder="Address / City (optional — required for PIO reply)">
+    </div>
+    <button id="btn" onclick="ask()">Draft my application</button>
+    <div id="clarify" class="banner warn"></div>
+    <div id="err" class="banner err"></div>
+  </div>
+  <div id="out">
+    <p style="margin-top:0;"><b>To,</b></p>
+    <h3 id="to"></h3>
+    <p id="addr" style="margin-top:4px;"></p>
+    <p><b>Subject:</b> <span id="subj"></span></p>
+    <p>Sir/Madam,</p>
+    <p>I am a citizen of India and request the following information under Section 6(1) of the Right to Information Act, 2005:</p>
+    <p><b>Information sought:</b></p>
+    <ul id="items"></ul>
+    <p><b>Period:</b> <span id="period"></span></p>
+    <p>The prescribed application fee is enclosed / attached as per rules (exempt if BPL under Section 7(5) proviso).</p>
+    <div style="margin-top:24px;">
+      <p style="margin:4px 0;"><b>Applicant Name:</b> <span id="aname"></span></p>
+      <p style="margin:4px 0;"><b>Address:</b> <span id="aaddr"></span></p>
+      <p id="addr-note" class="small noprint" style="display:none;color:#9a6700;margin:4px 0;">Tip: Enter your postal address above (or fill it in before mailing) so the PIO can send the reply.</p>
+      <p id="acontact-row" style="margin:4px 0;display:none;"><b>Phone / Email:</b> <span id="acontact"></span></p>
+      <p style="margin:4px 0;"><b>Date:</b> <span id="adate"></span></p>
+      <p style="margin:20px 0 4px 0;"><b>Signature:</b> ________________________</p>
+    </div>
+    <div class="meta">
+      <p class="small noprint" id="cite" style="margin:4px 0;"></p>
+      <p class="small" style="margin:4px 0;">Reply due within <span id="rp"></span> (Section 7(1), RTI Act 2005). Fee as prescribed by the rules.</p>
+      <div id="urg" class="urg-badge"></div>
+    </div>
+    <button class="noprint btn-sec" onclick="window.print()">Print / Save PDF</button>
+  </div>
 </div>
 <script>
 async function ask(){
-  const q=document.getElementById('q').value;
-  const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q})});
-  const d=(await r.json()).draft;
-  document.getElementById('to').textContent=d.to;
-  document.getElementById('addr').textContent=d.pio_address;
-  document.getElementById('subj').textContent=d.subject;
-  document.getElementById('period').textContent=d.period;
-  document.getElementById('cite').textContent='Citation: Section '+d.citation.section+' - quoted from the RTI Act text';
-  document.getElementById('rp').textContent=d.reply_period||'thirty days';
-  const ul=document.getElementById('items'); ul.innerHTML='';
-  d.information_sought.split('; ').forEach(t=>{const li=document.createElement('li');li.textContent=t;ul.appendChild(li);});
-  document.getElementById('out').style.display='block';
+  const btn=document.getElementById('btn');
+  const cl=document.getElementById('clarify');
+  const errBox=document.getElementById('err');
+  const out=document.getElementById('out');
+  const q=document.getElementById('q').value.trim();
+  const applicant_name=document.getElementById('name').value.trim();
+  const applicant_address=document.getElementById('uaddr').value.trim();
+  const applicant_contact=document.getElementById('contact').value.trim();
+  cl.style.display='none';
+  errBox.style.display='none';
+  if(!q){
+    out.style.display='none';
+    cl.textContent='Please enter your question first.';
+    cl.style.display='block';
+    return;
+  }
+  btn.disabled=true;
+  btn.textContent='Drafting...';
+  try{
+    const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,applicant_name,applicant_address,applicant_contact})});
+    const raw=await r.text();
+    let res={};
+    try{res=JSON.parse(raw);}catch(_){}
+    if(!r.ok){
+      throw new Error(res.error||res.detail||raw||('HTTP '+r.status));
+    }
+    if(!res.draft){
+      out.style.display='none';
+      cl.textContent=res.clarification||'Please clarify which department and record you need.';
+      cl.style.display='block';
+      return;
+    }
+    const d=res.draft;
+    document.getElementById('to').textContent=d.to;
+    document.getElementById('addr').textContent=d.pio_address;
+    document.getElementById('subj').textContent=d.subject;
+    document.getElementById('period').textContent=d.period;
+    document.getElementById('aname').textContent=d.applicant_name;
+    document.getElementById('aaddr').textContent=d.applicant_address;
+    document.getElementById('addr-note').style.display=applicant_address?'none':'block';
+    const cRow=document.getElementById('acontact-row');
+    if(applicant_contact){document.getElementById('acontact').textContent=d.applicant_contact;cRow.style.display='block';}else{cRow.style.display='none';}
+    document.getElementById('adate').textContent=new Date().toLocaleDateString('en-IN');
+    document.getElementById('cite').textContent='Citation: Section '+d.citation.section+' - quoted from the RTI Act text';
+    document.getElementById('rp').textContent=d.reply_period||'thirty days';
+    const urg=document.getElementById('urg');
+    if(d.urgent_period){urg.textContent='URGENT (Life or Liberty): '+d.urgent_period+' — Section 7(1) proviso, RTI Act 2005.';urg.style.display='block';}else{urg.style.display='none';}
+    const ul=document.getElementById('items'); ul.innerHTML='';
+    (d.information_sought||'').split('; ').filter(Boolean).forEach(t=>{const li=document.createElement('li');li.textContent=t;ul.appendChild(li);});
+    out.style.display='block';
+  }catch(err){
+    out.style.display='none';
+    errBox.textContent='Error: '+(err&&err.message?err.message:'Request failed');
+    errBox.style.display='block';
+  }finally{
+    btn.disabled=false;
+    btn.textContent='Draft my application';
+  }
 }
 </script></body></html>"""
 

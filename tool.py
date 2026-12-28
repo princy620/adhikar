@@ -11,18 +11,32 @@ sec = {r["section_no"]: r["text"] for r in rows}
 def identify_authority(question: str) -> list[dict]:
     """Find the public authority most likely to hold the record asked about."""
     q = question.lower()
+    stop = {
+        "and", "of", "the", "for", "in", "to",
+        "hyderabad", "telangana", "state", "department", "corporation",
+        "board", "commissioner", "directorate", "greater", "metropolitan",
+        "south", "southern", "north", "office", "government", "authority",
+    }
+    rules = [
+        ("panchayat", ["panchayat", "gram", "village", "rural", "sarpanch", "mandal"], 5),
+        ("municipal", ["road", "garbage", "ward", "municipal", "drainage", "streetlight"], 3),
+        ("water", ["water", "supply", "sewerage", "borewell"], 3),
+        ("school", ["school", "education", "teacher", "student"], 3),
+        ("civil supplies", ["ration", "pds", "civil supplies", "राशन", "खाद्य"], 3),
+        ("power", ["electricity", "power", "current", "feeder", "transformer", "meter", "outage"], 3),
+        ("police", ["police", "fir", "complaint", "arrest", "detained", "custody", "challan"], 3),
+        ("medical", ["hospital", "clinic", "health", "medical", "doctor", "phc", "dmho"], 3),
+        ("collectorate", ["collector", "collectorate", "revenue", "mutation", "land record", "caste certificate", "tehsil"], 3),
+        ("income tax", ["income tax", "pan", "itr", "tds", "tax refund", "assessment"], 3),
+    ]
     hits = []
     for a in auth:
-        score = 0
-        for word in a["authority"].lower().split():
-            if word in q:
-                score += 1
-        if any(k in q for k in ["road", "garbage", "ward", "municipal"]) and "municipal" in a["authority"].lower():
-            score += 3
-        if any(k in q for k in ["water", "supply"]) and "water" in a["authority"].lower():
-            score += 3
-        if any(k in q for k in ["school", "education"]) and "school" in a["authority"].lower():
-            score += 3
+        name_l = a["authority"].lower()
+        words = [w for w in re.findall(r"[a-z]{3,}", name_l) if w not in stop]
+        score = sum(1 for w in words if re.search(rf"\b{re.escape(w)}\b", q))
+        for target, kws, weight in rules:
+            if target in name_l and any((re.search(rf"\b{re.escape(k)}\b", q) if k.isascii() else k in q) for k in kws):
+                score += weight
         if score:
             hits.append((score, a))
     hits.sort(key=lambda x: -x[0])
