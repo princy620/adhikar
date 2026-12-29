@@ -28,9 +28,9 @@ def identify_authority(question: str) -> list[dict]:
     }
     rules = [
         ("panchayat", ["panchayat", "gram", "village", "rural", "sarpanch", "mandal"], 5),
-        ("municipal", ["road", "street", "flyover", "bridge", "pothole", "garbage", "ward", "municipal", "drainage", "streetlight"], 3),
-        ("water", ["water", "supply", "sewerage", "borewell"], 3),
-        ("school", ["school", "education", "teacher", "student"], 3),
+        ("municipal", ["road", "street", "flyover", "bridge", "pothole", "garbage", "ward", "municipal", "drainage", "streetlight", "सड़क", "वार्ड", "नगर", "कचरा"], 3),
+        ("water", ["water", "supply", "sewerage", "borewell", "पानी", "जल"], 3),
+        ("school", ["school", "education", "teacher", "student", "स्कूल", "विद्यालय", "शिक्षा", "मध्याह्न भोजन"], 3),
         ("civil supplies", ["ration", "pds", "civil supplies", "राशन", "खाद्य"], 3),
         ("power", ["electricity", "power", "current", "feeder", "transformer", "meter", "outage"], 3),
         ("police", ["police", "fir", "complaint", "arrest", "detained", "custody", "challan"], 3),
@@ -75,11 +75,12 @@ def draft_application(
     address: str,
     city: str,
     pincode: str,
+    contact: str = "",
 ) -> dict:
     """Build the structured RTI application object."""
     match = next((a for a in auth if a["authority"].lower() == authority_name.lower()), auth[0])
     full_address = f"{address.strip()}, {city.strip()}, {pincode.strip()}"
-    return {
+    result = {
         "applicant_name": applicant_name.strip(),
         "applicant_address": full_address,
         "to": f"The Public Information Officer, {match['authority']}",
@@ -89,6 +90,9 @@ def draft_application(
         "period": period,
         "citation": {"section": "6(1)", "quote": sec["6"][:200]},
     }
+    if contact.strip():
+        result["applicant_contact"] = contact.strip()
+    return result
 
 
 SYSTEM = (
@@ -105,6 +109,7 @@ class Ask(BaseModel):
     city: str
     pincode: str
     ward: str = ""
+    contact: str = ""
 
 
 class Extract(BaseModel):
@@ -202,6 +207,7 @@ def ask(payload: Ask):
             payload.address,
             payload.city,
             payload.pincode,
+            payload.contact,
         )
         draft["reply_period"] = fmt["reply_period"]
         is_urgent = ex.is_life_or_liberty or any(w in q.lower() for w in URGENT_WORDS)
@@ -227,28 +233,39 @@ def ask(payload: Ask):
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>Adhikar — RTI Filing Assistant</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--text:#1b1f23;--muted:#57606a;--border:#d0d7de;--accent:#0f4c81}
+:root{--bg:#f6f7f9;--card:#fff;--text:#1b1f23;--muted:#57606a;--border:#d0d7de;--accent:#0f4c81;--chip:#eef4fa}
 *{box-sizing:border-box}
-body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:32px 16px;line-height:1.55}
-.wrap{max-width:820px;margin:0 auto}
-.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:24px;box-shadow:0 2px 10px rgba(0,0,0,.04)}
-h1{margin:0 0 4px 0;font-size:28px;letter-spacing:-.3px}
-.sub{color:var(--muted);font-size:14px;margin:0 0 16px 0}
-textarea,input{width:100%;font-family:inherit;font-size:15px;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:#fff}
-textarea{height:96px;resize:vertical;margin-top:10px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:18px 16px;line-height:1.45}
+.wrap{max-width:740px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:18px 20px;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+.hdr{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+h1{margin:0;font-size:25px;letter-spacing:-.3px}
+.sub{color:var(--muted);font-size:13.5px;margin:2px 0 14px 0}
+.lang-toggle{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden;flex-shrink:0}
+.lang-btn{margin:0;padding:4px 10px;font-size:12px;font-weight:600;border-radius:0;background:#fff;color:var(--muted);border:none;cursor:pointer}
+.lang-btn.active{background:var(--accent);color:#fff}
+label{display:block;font-size:12.5px;font-weight:600;color:#24292f;margin-bottom:4px}
+label .req{color:#cf222e}
+textarea,input{width:100%;font-family:inherit;font-size:14.5px;padding:8px 11px;border:1px solid var(--border);border-radius:6px;background:#fff;color:var(--text)}
+textarea{height:82px;resize:vertical}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
 .full{grid-column:1/-1}
 @media (max-width:600px){.grid{grid-template-columns:1fr}}
-button{font-family:inherit;font-size:15px;font-weight:600;padding:10px 18px;margin-top:14px;border:none;border-radius:6px;background:var(--accent);color:#fff;cursor:pointer}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 7px 0}
+.chip{margin:0;padding:4px 10px;font-size:12px;font-weight:500;background:var(--chip);color:var(--accent);border:1px solid #c6daf0;border-radius:999px;cursor:pointer}
+.chip:hover{background:#dfecf8}
+.actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:12px}
+button{font-family:inherit;font-size:14.5px;font-weight:600;padding:9px 18px;border:none;border-radius:6px;background:var(--accent);color:#fff;cursor:pointer}
 button:disabled{opacity:.65;cursor:not-allowed}
 .btn-sec{background:#24292f}
-.banner{display:none;margin-top:16px;padding:12px 14px;border-radius:8px;font-size:14px}
+.privacy{font-size:12px;color:var(--muted);margin:0}
+.banner{display:none;margin-top:12px;padding:10px 12px;border-radius:8px;font-size:13.5px}
 .banner.warn{background:#fff8c5;border:1px solid #d4a72c;color:#4d3800}
 .banner.err{background:#ffebe9;border:1px solid #cf222e;color:#82071e}
 .urg-badge{display:none;margin-top:10px;padding:10px 12px;border-radius:6px;background:#ffebe9;border:1px solid #cf222e;color:#82071e;font-size:14px;font-weight:600}
-#out{display:none;margin-top:24px;background:#fff;border:1px solid var(--border);border-radius:10px;padding:32px;font-family:Georgia,serif;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+#out{display:none;margin-top:18px;background:#fff;border:1px solid var(--border);border-radius:10px;padding:28px;font-family:Georgia,serif;box-shadow:0 2px 10px rgba(0,0,0,.04)}
 #out h3{margin:4px 0;font-size:18px}
-.meta{margin-top:22px;padding-top:12px;border-top:1px solid #e5e7eb}
+.meta{margin-top:20px;padding-top:10px;border-top:1px solid #e5e7eb}
 .small{color:var(--muted);font-size:13px}
 @media print{
   body{background:#fff;padding:0;margin:0}
@@ -260,17 +277,55 @@ button:disabled{opacity:.65;cursor:not-allowed}
 <body>
 <div class="wrap">
   <div class="card noprint">
-    <h1>Adhikar</h1>
-    <p class="sub">Apna sawaal likho — poora print-ready RTI application ban jaayega.</p>
-    <div class="grid">
-      <input id="name" placeholder="Applicant Name *" required>
-      <input id="uaddr" placeholder="Address (house/street) *" required>
-      <input id="city" placeholder="City *" required>
-      <input id="pincode" placeholder="Pincode *" required>
-      <input id="ward" class="full" placeholder="Ward / area (optional)">
+    <div class="hdr">
+      <div>
+        <h1 id="title">Adhikar</h1>
+        <p id="subtitle" class="sub">Apna sawaal likho — poora print-ready RTI application ban jaayega.</p>
+      </div>
+      <div class="lang-toggle" role="group" aria-label="Language">
+        <button type="button" id="lang-en" class="lang-btn active" onclick="setLang('en')">EN</button>
+        <button type="button" id="lang-hi" class="lang-btn" onclick="setLang('hi')">HI</button>
+      </div>
     </div>
-    <textarea id="q" placeholder="How many roads were repaired in my ward last year and what did they cost?"></textarea>
-    <button id="btn" onclick="ask()">Draft my application</button>
+    <div class="grid">
+      <div>
+        <label for="name"><span id="lbl-name">Applicant Name</span> <span class="req">*</span></label>
+        <input id="name" placeholder="Applicant Name" required>
+      </div>
+      <div>
+        <label for="city"><span id="lbl-city">City</span> <span class="req">*</span></label>
+        <input id="city" placeholder="City" required>
+      </div>
+      <div class="full">
+        <label for="uaddr"><span id="lbl-addr">Address (house/street)</span> <span class="req">*</span></label>
+        <input id="uaddr" placeholder="Address (house/street)" required>
+      </div>
+      <div>
+        <label for="pincode"><span id="lbl-pin">Pincode</span> <span class="req">*</span></label>
+        <input id="pincode" placeholder="Pincode" required>
+      </div>
+      <div>
+        <label for="ward" id="lbl-ward">Ward / area (optional)</label>
+        <input id="ward" placeholder="e.g., Ward 12, Khairatabad">
+      </div>
+      <div class="full">
+        <label for="q"><span id="lbl-q">Your RTI Question</span> <span class="req">*</span></label>
+        <div class="chips" id="chips">
+          <button type="button" class="chip" onclick="useChip(0)">Road repairs &amp; costs (Ward 12)</button>
+          <button type="button" class="chip" onclick="useChip(1)">Ration shop distribution logs</button>
+          <button type="button" class="chip" onclick="useChip(2)">School mid-day meal records</button>
+        </div>
+        <textarea id="q" placeholder="How many roads were repaired in my ward last year and what did they cost?"></textarea>
+      </div>
+      <div class="full">
+        <label for="contact" id="lbl-contact">Phone or Email (optional)</label>
+        <input id="contact" placeholder="Phone or Email (optional)">
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" id="btn" onclick="ask()">Draft my application</button>
+      <p id="privacy" class="privacy">Used only to draft your RTI application — not stored or shared.</p>
+    </div>
     <div id="clarify" class="banner warn"></div>
     <div id="err" class="banner err"></div>
   </div>
@@ -288,6 +343,7 @@ button:disabled{opacity:.65;cursor:not-allowed}
     <div style="margin-top:24px;">
       <p style="margin:4px 0;"><b>Applicant Name:</b> <span id="aname"></span></p>
       <p style="margin:4px 0;"><b>Address:</b> <span id="aaddr"></span></p>
+      <p id="acontact-row" style="margin:4px 0;display:none;"><b>Phone / Email:</b> <span id="acontact"></span></p>
       <p style="margin:4px 0;"><b>Date:</b> <span id="adate"></span></p>
       <p style="margin:20px 0 4px 0;"><b>Signature:</b> ________________________</p>
     </div>
@@ -297,14 +353,94 @@ button:disabled{opacity:.65;cursor:not-allowed}
       <div id="urg" class="urg-badge"></div>
     </div>
     <div class="noprint" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">
-      <button type="button" id="print-btn" class="btn-sec" style="margin-top:0;" onclick="printDraft()">Print / Save PDF</button>
-      <button type="button" id="dl-btn" style="margin-top:0;" onclick="downloadDraft()">Download Letter</button>
+      <button type="button" id="print-btn" class="btn-sec" onclick="printDraft()">Print / Save PDF</button>
+      <button type="button" id="dl-btn" onclick="downloadDraft()">Download Letter</button>
     </div>
     <p id="print-note" class="small noprint" style="display:none;margin-top:8px;"></p>
   </div>
 </div>
 <script>
+const I18N = {
+  en: {
+    subtitle: 'Apna sawaal likho — poora print-ready RTI application ban jaayega.',
+    name: 'Applicant Name', namePh: 'Applicant Name',
+    city: 'City', cityPh: 'City',
+    addr: 'Address (house/street)', addrPh: 'Address (house/street)',
+    pin: 'Pincode', pinPh: 'Pincode',
+    ward: 'Ward / area (optional)', wardPh: 'e.g., Ward 12, Khairatabad',
+    q: 'Your RTI Question', qPh: 'How many roads were repaired in my ward last year and what did they cost?',
+    contact: 'Phone or Email (optional)', contactPh: 'Phone or Email (optional)',
+    btn: 'Draft my application', btnBusy: 'Drafting...',
+    privacy: 'Used only to draft your RTI application — not stored or shared.',
+    alertReq: 'Please fill in Applicant Name, Address (house/street), City, and Pincode.',
+    alertQ: 'Please enter your question first.',
+    printBtn: 'Print / Save PDF', dlBtn: 'Download Letter',
+    chips: [
+      { label: 'Road repairs & costs (Ward 12)', text: 'List of road repairs and total costs in Ward 12 during financial year 2025-26.' },
+      { label: 'Ration shop distribution logs', text: 'Monthly ration shop distribution logs and stock register for my area in financial year 2025-26.' },
+      { label: 'School mid-day meal records', text: 'Mid-day meal records, daily menu, and expenditure for government school in Hyderabad during financial year 2025-26.' }
+    ]
+  },
+  hi: {
+    subtitle: 'अपना सवाल लिखें — प्रिंट के लिए तैयार आरटीआई आवेदन बन जाएगा।',
+    name: 'आवेदक का नाम', namePh: 'आवेदक का पूरा नाम',
+    city: 'शहर', cityPh: 'शहर',
+    addr: 'पता (मकान/गली)', addrPh: 'मकान नंबर, गली / कॉलोनी',
+    pin: 'पिनकोड', pinPh: 'पिनकोड',
+    ward: 'वार्ड / क्षेत्र (वैकल्पिक)', wardPh: 'जैसे: वार्ड 12, खैराताबाद',
+    q: 'आपका आरटीआई प्रश्न', qPh: 'पिछले साल मेरे वार्ड में कितनी सड़कों की मरम्मत हुई और कितना खर्च आया?',
+    contact: 'फ़ोन या ईमेल (वैकल्पिक)', contactPh: 'फ़ोन नंबर या ईमेल (वैकल्पिक)',
+    btn: 'आवेदन तैयार करें', btnBusy: 'तैयार हो रहा है...',
+    privacy: 'यह जानकारी केवल आरटीआई आवेदन तैयार करने के लिए उपयोग की जाती है — इसे सहेजा या साझा नहीं किया जाता।',
+    alertReq: 'कृपया आवेदक का नाम, पता (मकान/गली), शहर और पिनकोड भरें।',
+    alertQ: 'कृपया पहले अपना प्रश्न लिखें।',
+    printBtn: 'प्रिंट / PDF सेव करें', dlBtn: 'पत्र डाउनलोड करें',
+    chips: [
+      { label: 'सड़क मरम्मत और खर्च (वार्ड 12)', text: 'वार्ड 12 में वित्त वर्ष 2025-26 के दौरान सड़क मरम्मत कार्यों और कुल खर्च का विवरण दें।' },
+      { label: 'राशन दुकान वितरण रिकॉर्ड', text: 'वित्त वर्ष 2025-26 में मेरे क्षेत्र की राशन दुकान का मासिक वितरण रिकॉर्ड और स्टॉक रजिस्टर दें।' },
+      { label: 'स्कूल मध्याह्न भोजन रिकॉर्ड', text: 'हैदराबाद के सरकारी स्कूल में वित्त वर्ष 2025-26 के मध्याह्न भोजन रिकॉर्ड, मेनू और खर्च का विवरण दें।' }
+    ]
+  }
+};
+let currentLang = 'en';
+function setLang(lang){
+  currentLang = lang === 'hi' ? 'hi' : 'en';
+  const t = I18N[currentLang];
+  document.getElementById('lang-en').classList.toggle('active', currentLang === 'en');
+  document.getElementById('lang-hi').classList.toggle('active', currentLang === 'hi');
+  document.getElementById('subtitle').textContent = t.subtitle;
+  document.getElementById('lbl-name').textContent = t.name;
+  document.getElementById('name').placeholder = t.namePh;
+  document.getElementById('lbl-city').textContent = t.city;
+  document.getElementById('city').placeholder = t.cityPh;
+  document.getElementById('lbl-addr').textContent = t.addr;
+  document.getElementById('uaddr').placeholder = t.addrPh;
+  document.getElementById('lbl-pin').textContent = t.pin;
+  document.getElementById('pincode').placeholder = t.pinPh;
+  document.getElementById('lbl-ward').textContent = t.ward;
+  document.getElementById('ward').placeholder = t.wardPh;
+  document.getElementById('lbl-q').textContent = t.q;
+  document.getElementById('q').placeholder = t.qPh;
+  document.getElementById('lbl-contact').textContent = t.contact;
+  document.getElementById('contact').placeholder = t.contactPh;
+  if(!document.getElementById('btn').disabled) document.getElementById('btn').textContent = t.btn;
+  document.getElementById('privacy').textContent = t.privacy;
+  document.getElementById('print-btn').textContent = t.printBtn;
+  document.getElementById('dl-btn').textContent = t.dlBtn;
+  const chipBtns = document.querySelectorAll('#chips .chip');
+  t.chips.forEach((c, i) => { if(chipBtns[i]) chipBtns[i].textContent = c.label; });
+}
+function useChip(idx){
+  const c = I18N[currentLang].chips[idx];
+  if(!c) return;
+  const qEl = document.getElementById('q');
+  qEl.value = c.text;
+  document.getElementById('clarify').style.display = 'none';
+  document.getElementById('err').style.display = 'none';
+  qEl.focus();
+}
 async function ask(){
+  const t = I18N[currentLang];
   const btn=document.getElementById('btn');
   const cl=document.getElementById('clarify');
   const errBox=document.getElementById('err');
@@ -315,22 +451,23 @@ async function ask(){
   const city=document.getElementById('city').value.trim();
   const pincode=document.getElementById('pincode').value.trim();
   const ward=document.getElementById('ward').value.trim();
+  const contact=document.getElementById('contact').value.trim();
   cl.style.display='none';
   errBox.style.display='none';
   if(!applicant_name||!address||!city||!pincode){
-    alert('Please fill in Applicant Name, Address (house/street), City, and Pincode.');
+    alert(t.alertReq);
     return;
   }
   if(!q){
     out.style.display='none';
-    cl.textContent='Please enter your question first.';
+    cl.textContent=t.alertQ;
     cl.style.display='block';
     return;
   }
   btn.disabled=true;
-  btn.textContent='Drafting...';
+  btn.textContent=t.btnBusy;
   try{
-    const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,applicant_name,address,city,pincode,ward})});
+    const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,applicant_name,address,city,pincode,ward,contact})});
     const raw=await r.text();
     let res={};
     try{res=JSON.parse(raw);}catch(_){}
@@ -350,13 +487,15 @@ async function ask(){
     document.getElementById('period').textContent=d.period;
     document.getElementById('aname').textContent=d.applicant_name;
     document.getElementById('aaddr').textContent=d.applicant_address;
+    const cRow=document.getElementById('acontact-row');
+    if(d.applicant_contact){document.getElementById('acontact').textContent=d.applicant_contact;cRow.style.display='block';}else{cRow.style.display='none';}
     document.getElementById('adate').textContent=new Date().toLocaleDateString('en-IN');
     document.getElementById('cite').textContent='Citation: Section '+d.citation.section+' - quoted from the RTI Act text';
     document.getElementById('rp').textContent=d.reply_period||'thirty days';
     const urg=document.getElementById('urg');
     if(d.urgent_period){urg.textContent='URGENT (Life or Liberty): '+d.urgent_period+' — Section 7(1) proviso, RTI Act 2005.';urg.style.display='block';}else{urg.style.display='none';}
     const ul=document.getElementById('items'); ul.innerHTML='';
-    (d.information_sought||'').split('; ').filter(Boolean).forEach(t=>{const li=document.createElement('li');li.textContent=t;ul.appendChild(li);});
+    (d.information_sought||'').split('; ').filter(Boolean).forEach(item=>{const li=document.createElement('li');li.textContent=item;ul.appendChild(li);});
     out.style.display='block';
   }catch(err){
     out.style.display='none';
@@ -364,7 +503,7 @@ async function ask(){
     errBox.style.display='block';
   }finally{
     btn.disabled=false;
-    btn.textContent='Draft my application';
+    btn.textContent=I18N[currentLang].btn;
   }
 }
 function buildLetterHtml(){

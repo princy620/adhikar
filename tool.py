@@ -20,9 +20,9 @@ def identify_authority(question: str) -> list[dict]:
     }
     rules = [
         ("panchayat", ["panchayat", "gram", "village", "rural", "sarpanch", "mandal"], 5),
-        ("municipal", ["road", "street", "flyover", "bridge", "pothole", "garbage", "ward", "municipal", "drainage", "streetlight"], 3),
-        ("water", ["water", "supply", "sewerage", "borewell"], 3),
-        ("school", ["school", "education", "teacher", "student"], 3),
+        ("municipal", ["road", "street", "flyover", "bridge", "pothole", "garbage", "ward", "municipal", "drainage", "streetlight", "सड़क", "वार्ड", "नगर", "कचरा"], 3),
+        ("water", ["water", "supply", "sewerage", "borewell", "पानी", "जल"], 3),
+        ("school", ["school", "education", "teacher", "student", "स्कूल", "विद्यालय", "शिक्षा", "मध्याह्न भोजन"], 3),
         ("civil supplies", ["ration", "pds", "civil supplies", "राशन", "खाद्य"], 3),
         ("power", ["electricity", "power", "current", "feeder", "transformer", "meter", "outage"], 3),
         ("police", ["police", "fir", "complaint", "arrest", "detained", "custody", "challan"], 3),
