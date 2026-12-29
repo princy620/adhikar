@@ -295,7 +295,11 @@ button:disabled{opacity:.65;cursor:not-allowed}
       <p class="small" style="margin:4px 0;">Reply due within <span id="rp"></span> (Section 7(1), RTI Act 2005). Fee as prescribed by the rules.</p>
       <div id="urg" class="urg-badge"></div>
     </div>
-    <button class="noprint btn-sec" onclick="window.print()">Print / Save PDF</button>
+    <div class="noprint" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">
+      <button type="button" id="print-btn" class="btn-sec" style="margin-top:0;" onclick="printDraft()">Print / Save PDF</button>
+      <button type="button" id="dl-btn" style="margin-top:0;" onclick="downloadDraft()">Download Letter</button>
+    </div>
+    <p id="print-note" class="small noprint" style="display:none;margin-top:8px;"></p>
   </div>
 </div>
 <script>
@@ -361,6 +365,42 @@ async function ask(){
     btn.disabled=false;
     btn.textContent='Draft my application';
   }
+}
+function buildLetterHtml(){
+  const clone=document.getElementById('out').cloneNode(true);
+  clone.querySelectorAll('.noprint').forEach(el=>el.remove());
+  return '<!doctype html><html><head><meta charset="utf-8"><title>RTI Application</title>'
+    +'<style>body{font-family:Georgia,serif;max-width:740px;margin:32px auto;padding:0 16px;line-height:1.6;font-size:12pt;color:#111}'
+    +'h3{margin:4px 0;font-size:14pt}.meta{margin-top:20px;padding-top:10px;border-top:1px solid #ccc;font-size:10.5pt;color:#444}'
+    +'.urg-badge{margin-top:8px;padding:8px 10px;border:1px solid #cf222e;color:#82071e;font-weight:bold}'
+    +'@media print{body{margin:0;padding:0;max-width:100%}}</style></head>'
+    +'<body>'+clone.innerHTML+'</body></html>';
+}
+function printDraft(){
+  const note=document.getElementById('print-note');
+  note.style.display='none';
+  try{
+    window.print();
+    if(window.self!==window.top){
+      note.textContent='If your preview window blocks Print, click "Download Letter" and open the file to print/save as PDF (Ctrl+P).';
+      note.style.display='block';
+    }
+  }catch(e){
+    const w=window.open('','_blank');
+    if(w){w.document.open();w.document.write(buildLetterHtml());w.document.close();w.focus();w.print();}
+    else{downloadDraft();note.textContent='Print dialog was blocked — downloaded a print-ready copy instead.';note.style.display='block';}
+  }
+}
+function downloadDraft(){
+  const blob=new Blob([buildLetterHtml()],{type:'text/html;charset=utf-8'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;
+  a.download='rti-application.html';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 </script></body></html>"""
 
