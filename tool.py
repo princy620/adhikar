@@ -16,10 +16,11 @@ def identify_authority(question: str) -> list[dict]:
         "hyderabad", "telangana", "state", "department", "corporation",
         "board", "commissioner", "directorate", "greater", "metropolitan",
         "south", "southern", "north", "office", "government", "authority",
+        "company", "distribution",
     }
     rules = [
         ("panchayat", ["panchayat", "gram", "village", "rural", "sarpanch", "mandal"], 5),
-        ("municipal", ["road", "garbage", "ward", "municipal", "drainage", "streetlight"], 3),
+        ("municipal", ["road", "street", "flyover", "bridge", "pothole", "garbage", "ward", "municipal", "drainage", "streetlight"], 3),
         ("water", ["water", "supply", "sewerage", "borewell"], 3),
         ("school", ["school", "education", "teacher", "student"], 3),
         ("civil supplies", ["ration", "pds", "civil supplies", "राशन", "खाद्य"], 3),
@@ -33,9 +34,9 @@ def identify_authority(question: str) -> list[dict]:
     for a in auth:
         name_l = a["authority"].lower()
         words = [w for w in re.findall(r"[a-z]{3,}", name_l) if w not in stop]
-        score = sum(1 for w in words if re.search(rf"\b{re.escape(w)}\b", q))
+        score = sum(1 for w in words if re.search(rf"\b{re.escape(w)}(?:es|s)?\b", q))
         for target, kws, weight in rules:
-            if target in name_l and any((re.search(rf"\b{re.escape(k)}\b", q) if k.isascii() else k in q) for k in kws):
+            if target in name_l and any((re.search(rf"\b{re.escape(k)}(?:es|s)?\b", q) if k.isascii() else k in q) for k in kws):
                 score += weight
         if score:
             hits.append((score, a))
