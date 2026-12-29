@@ -30,8 +30,8 @@ def identify_authority(question: str) -> list[dict]:
         ("panchayat", ["panchayat", "gram", "village", "rural", "sarpanch", "mandal", "పంచాయతీ", "గ్రామం", "గ్రామ", "సర్పంచ్", "మండలం", "gramam"], 5),
         ("municipal", ["road", "street", "flyover", "bridge", "pothole", "garbage", "ward", "municipal", "drainage", "streetlight", "सड़क", "वार्ड", "नगर", "कचरा", "రోడ్డు", "రోడ్లు", "వార్డు", "వార్డ్", "మున్సిపల్", "చెత్త", "డ్రైనేజీ", "మరమ్మతు", "మరమ్మతులు", "roadlu", "roddulu"], 3),
         ("water", ["water", "supply", "sewerage", "borewell", "पानी", "जल", "నీరు", "నీటి", "తాగునీరు", "బోరు", "మురుగునీరు", "neeru", "neellu"], 3),
-        ("school", ["school", "education", "teacher", "student", "स्कूल", "विद्यालय", "शिक्षा", "मध्याह्न भोजन", "పాఠశాల", "స్కూల్", "మధ్యాహ్న భోజనం", "ఉపాధ్యాయ", "విద్య", "schoolu"], 3),
-        ("civil supplies", ["ration", "pds", "civil supplies", "राशन", "खाद्य", "రేషన్", "ఆహార", "పౌర సరఫరా", "బియ్యం"], 3),
+        ("school", ["school", "education", "teacher", "student", "mid-day meal", "midday meal", "mdms", "school records", "स्कूल", "विद्यालय", "शिक्षा", "मध्याह्न भोजन", "పాఠశాల", "స్కూల్", "మధ్యాహ్న భోజనం", "ఉపాధ్యాయ", "విద్య", "schoolu"], 3),
+        ("civil supplies", ["ration", "pds", "fair price shop", "civil supplies", "राशन", "खाद्य", "రేషన్", "ఆహార", "పౌర సరఫరా", "బియ్యం"], 3),
         ("power", ["electricity", "power", "current", "feeder", "transformer", "meter", "outage", "విద్యుత్", "కరెంట్", "ట్రాన్స్‌ఫార్మర్", "మీటర్"], 3),
         ("police", ["police", "fir", "complaint", "arrest", "detained", "custody", "challan", "పోలీస్", "ఫిర్యాదు", "అరెస్ట్", "అరెస్టు", "కస్టడీ"], 3),
         ("medical", ["hospital", "clinic", "health", "medical", "doctor", "phc", "dmho", "ఆసుపత్రి", "వైద్య", "క్లినిక్", "డాక్టర్"], 3),
@@ -75,12 +75,11 @@ def draft_application(
     address: str,
     city: str,
     pincode: str,
-    contact: str = "",
 ) -> dict:
     """Build the structured RTI application object."""
     match = next((a for a in auth if a["authority"].lower() == authority_name.lower()), auth[0])
     full_address = f"{address.strip()}, {city.strip()}, {pincode.strip()}"
-    result = {
+    return {
         "applicant_name": applicant_name.strip(),
         "applicant_address": full_address,
         "to": f"The Public Information Officer, {match['authority']}",
@@ -90,9 +89,6 @@ def draft_application(
         "period": period,
         "citation": {"section": "6(1)", "quote": sec["6"][:200]},
     }
-    if contact.strip():
-        result["applicant_contact"] = contact.strip()
-    return result
 
 
 SYSTEM = (
@@ -109,7 +105,6 @@ class Ask(BaseModel):
     city: str
     pincode: str
     ward: str = ""
-    contact: str = ""
     language: str = "en"
 
 
@@ -137,7 +132,7 @@ def _extract_with_retry(q: str, ward: str = "", language: str = "en") -> Extract
         "hi": "7. Write information_sought and period in formal Hindi (हिन्दी), keeping statutory section references and numeric years accurate (e.g., 2025-26).\n",
     }.get(
         lang,
-        "7. Keep information_sought and period in the same language as the citizen question (do not translate; support English, Hindi, Telugu script, and transliterated Telugu/Hindi).\n",
+        "7. Write information_sought and period in the SAME language as the citizen's question (English, Hindi, or Telugu). If the question is in Hindi, the list items and period must be in Hindi; if Telugu, in Telugu; if English, in English.\n",
     )
     ward_rule = (
         f"4. The citizen specified Ward / area as '{w}'. Use '{w}' instead of '[Ward No.]' or '[Locality / Area Name]' "
@@ -164,6 +159,7 @@ def _extract_with_retry(q: str, ward: str = "", language: str = "en") -> Extract
         "information_sought to a single item asking the citizen for the missing detail.\n"
         f"{lang_rule}"
         "8. Set is_life_or_liberty=true only if the request concerns immediate life or personal liberty.\n"
+        "9. Do not include the applicant's phone number or email in information_sought.\n"
         f"Citizen question: {q}"
     )
     cfg = types.GenerateContentConfig(response_mime_type="application/json", response_schema=Extract)
@@ -220,7 +216,6 @@ def ask(payload: Ask):
             payload.address,
             payload.city,
             payload.pincode,
-            payload.contact,
         )
         draft["reply_period"] = fmt["reply_period"]
         is_urgent = ex.is_life_or_liberty or any(w in q.lower() for w in URGENT_WORDS)
@@ -343,7 +338,7 @@ button:disabled{opacity:.65;cursor:not-allowed}
     </div>
     <div class="actions">
       <button type="button" id="btn" onclick="ask()">Draft my application</button>
-      <p id="privacy" class="privacy">Used only to draft your RTI application — not stored or shared.</p>
+      <p id="privacy" class="privacy">Not saved on our servers. Only your question is sent to the Gemini API to draft your RTI.</p>
     </div>
     <p id="sec6-note" class="lang-note"></p>
     <div id="clarify" class="banner warn"></div>
@@ -391,7 +386,7 @@ const I18N = {
     q: 'Your RTI Question', qPh: 'How many roads were repaired in my ward last year and what did they cost?',
     contact: 'Phone or Email (optional)', contactPh: 'Phone or Email (optional)',
     btn: 'Draft my application', btnBusy: 'Drafting...',
-    privacy: 'Used only to draft your RTI application — not stored or shared.',
+    privacy: 'Not saved on our servers. Only your question is sent to the Gemini API to draft your RTI.',
     alertReq: 'Please fill in Applicant Name, Address (house/street), City, and Pincode.',
     alertQ: 'Please enter your question first.',
     printBtn: 'Print / Save PDF', dlBtn: 'Download Letter',
@@ -411,7 +406,7 @@ const I18N = {
     q: 'आपका आरटीआई प्रश्न', qPh: 'पिछले साल मेरे वार्ड में कितनी सड़कों की मरम्मत हुई और कितना खर्च आया?',
     contact: 'फ़ोन या ईमेल (वैकल्पिक)', contactPh: 'फ़ोन नंबर या ईमेल (वैकल्पिक)',
     btn: 'आवेदन तैयार करें', btnBusy: 'तैयार हो रहा है...',
-    privacy: 'यह जानकारी केवल आरटीआई आवेदन तैयार करने के लिए उपयोग की जाती है — इसे सहेजा या साझा नहीं किया जाता।',
+    privacy: 'हमारे सर्वर पर सहेजा नहीं जाता। आवेदन तैयार करने के लिए केवल आपका प्रश्न Gemini API को भेजा जाता है।',
     alertReq: 'कृपया आवेदक का नाम, पता (मकान/गली), शहर और पिनकोड भरें।',
     alertQ: 'कृपया पहले अपना प्रश्न लिखें।',
     printBtn: 'प्रिंट / PDF सेव करें', dlBtn: 'पत्र डाउनलोड करें',
@@ -432,7 +427,7 @@ const I18N = {
     q: 'మీ RTI ప్రశ్న', qPh: 'తెలుగు లేదా ట్రాన్స్‌లిటరేటెడ్ తెలుగులో అడగండి (ఉదా: ma ward lo enni roadlu repair chesaru?)',
     contact: 'ఫోన్ లేదా ఈమెయిల్ (ఐచ్ఛికం)', contactPh: 'ఫోన్ నంబర్ లేదా ఈమెయిల్ (ఐచ్ఛికం)',
     btn: 'దరఖాస్తు సిద్ధం చేయండి', btnBusy: 'సిద్ధమవుతోంది...',
-    privacy: 'మీ RTI దరఖాస్తు రూపొందించడానికి మాత్రమే ఉపయోగించబడుతుంది — నిల్వ లేదా పంచుకోబడదు.',
+    privacy: 'మా సర్వర్లలో నిల్వ చేయబడదు. దరఖాస్తు రూపొందించడానికి మీ ప్రశ్న మాత్రమే Gemini API కి పంపబడుతుంది.',
     alertReq: 'దయచేసి దరఖాస్తుదారు పేరు, చిరునామా, నగరం మరియు పిన్‌కోడ్ నమోదు చేయండి.',
     alertQ: 'దయచేసి ముందుగా మీ ప్రశ్నను రాయండి.',
     printBtn: 'ప్రింట్ / PDF సేవ్ చేయండి', dlBtn: 'లేఖ డౌన్‌లోడ్ చేయండి',
@@ -513,7 +508,7 @@ async function ask(){
   btn.disabled=true;
   btn.textContent=t.btnBusy;
   try{
-    const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,applicant_name,address,city,pincode,ward,contact,language:currentLang})});
+    const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,applicant_name,address,city,pincode,ward,language:currentLang})});
     const raw=await r.text();
     let res={};
     try{res=JSON.parse(raw);}catch(_){}
@@ -534,7 +529,7 @@ async function ask(){
     document.getElementById('aname').textContent=d.applicant_name;
     document.getElementById('aaddr').textContent=d.applicant_address;
     const cRow=document.getElementById('acontact-row');
-    if(d.applicant_contact){document.getElementById('acontact').textContent=d.applicant_contact;cRow.style.display='block';}else{cRow.style.display='none';}
+    if(contact){document.getElementById('acontact').textContent=contact;cRow.style.display='block';}else{cRow.style.display='none';}
     document.getElementById('adate').textContent=new Date().toLocaleDateString('en-IN');
     document.getElementById('cite').textContent='Citation: Section '+d.citation.section+' - quoted from the RTI Act text';
     document.getElementById('rp').textContent=d.reply_period||'thirty days';
