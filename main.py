@@ -70,16 +70,17 @@ def draft_application(
     authority_name: str,
     information_sought: str,
     period: str,
-    applicant_name: str = "",
-    applicant_address: str = "",
-    applicant_contact: str = "",
+    applicant_name: str,
+    address: str,
+    city: str,
+    pincode: str,
 ) -> dict:
     """Build the structured RTI application object."""
     match = next((a for a in auth if a["authority"].lower() == authority_name.lower()), auth[0])
+    full_address = f"{address.strip()}, {city.strip()}, {pincode.strip()}"
     return {
-        "applicant_name": applicant_name.strip() or "[Your Full Name]",
-        "applicant_address": applicant_address.strip() or "[Your Postal Address / City]",
-        "applicant_contact": applicant_contact.strip() or "[Phone / Email (optional)]",
+        "applicant_name": applicant_name.strip(),
+        "applicant_address": full_address,
         "to": f"The Public Information Officer, {match['authority']}",
         "pio_address": match["address"],
         "subject": "Application under the Right to Information Act, 2005",
@@ -98,9 +99,11 @@ SYSTEM = (
 
 class Ask(BaseModel):
     question: str
-    applicant_name: str = ""
-    applicant_address: str = ""
-    applicant_contact: str = ""
+    applicant_name: str
+    address: str
+    city: str
+    pincode: str
+    ward: str = ""
 
 
 class Extract(BaseModel):
@@ -114,8 +117,16 @@ URGENT_WORDS = ("life", "liberty", "arrest", "detained", "custody", "जीव�
 FALLBACK_MODEL = "gemini-2.5-flash-lite"
 
 
-def _extract_with_retry(q: str) -> Extract:
+def _extract_with_retry(q: str, ward: str = "") -> Extract:
     """Call Gemini Extract with one 1.5s retry on 503 ServerError, then fall back to flash-lite."""
+    w = ward.strip()
+    ward_rule = (
+        f"4. The citizen specified Ward / area as '{w}'. Use '{w}' instead of '[Ward No.]' or '[Locality / Area Name]' "
+        "in information_sought.\n"
+        if w
+        else "4. Replace vague location references like 'my ward', 'my area', or 'my block' with a clear "
+        "placeholder such as '[Ward No.]' or '[Locality / Area Name]'.\n"
+    )
     prompt = (
         "Extract the RTI request details from this citizen question.\n"
         "Rules:\n"
@@ -126,8 +137,7 @@ def _extract_with_retry(q: str) -> Extract:
         "FIR/arrest memos, ration distribution, or public service details (including Hindi queries).\n"
         "3. Convert relative time words like 'last year' or 'this year' into a specific financial year "
         "(e.g., 'financial year 2025-26').\n"
-        "4. Replace vague location references like 'my ward', 'my area', or 'my block' with a clear "
-        "placeholder such as '[Ward No.]' or '[Locality / Area Name]'.\n"
+        f"{ward_rule}"
         "5. Format information_sought as a list of 3-4 specific, actionable record items worded formally "
         "as an RTI Public Information Officer would read them (e.g., list of works, sanctioned budget, "
         "contractor details, completion status).\n"
@@ -141,7 +151,13 @@ def _extract_with_retry(q: str) -> Extract:
     for model_name, wait in ((MODEL, 1.5), (MODEL, 0.0), (FALLBACK_MODEL, None)):
         try:
             r = client.models.generate_content(model=model_name, contents=prompt, config=cfg)
-            return Extract.model_validate_json(r.text)
+            ex = Extract.model_validate_json(r.text)
+            if w:
+                ex.information_sought = [
+                    item.replace("[Ward No.]", w).replace("[Locality / Area Name]", w)
+                    for item in ex.information_sought
+                ]
+            return ex
         except ServerError:
             if wait is None:
                 raise
@@ -154,9 +170,14 @@ def ask(payload: Ask):
     q = payload.question.strip()
     if not q:
         return {"draft": None, "clarification": "Please enter your question first."}
+    if not all(v.strip() for v in (payload.applicant_name, payload.address, payload.city, payload.pincode)):
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Applicant Name, Address, City, and Pincode are required."},
+        )
 
     try:
-        ex = _extract_with_retry(q)
+        ex = _extract_with_retry(q, payload.ward)
         if not ex.is_valid_rti:
             return {
                 "draft": None,
@@ -177,8 +198,9 @@ def ask(payload: Ask):
             "; ".join(ex.information_sought),
             ex.period.strip() or "Not specified",
             payload.applicant_name,
-            payload.applicant_address,
-            payload.applicant_contact,
+            payload.address,
+            payload.city,
+            payload.pincode,
         )
         draft["reply_period"] = fmt["reply_period"]
         is_urgent = ex.is_life_or_liberty or any(w in q.lower() for w in URGENT_WORDS)
@@ -212,8 +234,8 @@ body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:v
 h1{margin:0 0 4px 0;font-size:28px;letter-spacing:-.3px}
 .sub{color:var(--muted);font-size:14px;margin:0 0 16px 0}
 textarea,input{width:100%;font-family:inherit;font-size:15px;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:#fff}
-textarea{height:96px;resize:vertical}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+textarea{height:96px;resize:vertical;margin-top:10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
 .full{grid-column:1/-1}
 @media (max-width:600px){.grid{grid-template-columns:1fr}}
 button{font-family:inherit;font-size:15px;font-weight:600;padding:10px 18px;margin-top:14px;border:none;border-radius:6px;background:var(--accent);color:#fff;cursor:pointer}
@@ -239,12 +261,14 @@ button:disabled{opacity:.65;cursor:not-allowed}
   <div class="card noprint">
     <h1>Adhikar</h1>
     <p class="sub">Apna sawaal likho — poora print-ready RTI application ban jaayega.</p>
-    <textarea id="q" placeholder="How many roads were repaired in my ward last year and what did they cost?"></textarea>
     <div class="grid">
-      <input id="name" placeholder="Applicant Full Name (optional)">
-      <input id="contact" placeholder="Phone or Email (optional)">
-      <input id="uaddr" class="full" placeholder="Address / City (optional — required for PIO reply)">
+      <input id="name" placeholder="Applicant Name *" required>
+      <input id="uaddr" placeholder="Address (house/street) *" required>
+      <input id="city" placeholder="City *" required>
+      <input id="pincode" placeholder="Pincode *" required>
+      <input id="ward" class="full" placeholder="Ward / area (optional)">
     </div>
+    <textarea id="q" placeholder="How many roads were repaired in my ward last year and what did they cost?"></textarea>
     <button id="btn" onclick="ask()">Draft my application</button>
     <div id="clarify" class="banner warn"></div>
     <div id="err" class="banner err"></div>
@@ -263,8 +287,6 @@ button:disabled{opacity:.65;cursor:not-allowed}
     <div style="margin-top:24px;">
       <p style="margin:4px 0;"><b>Applicant Name:</b> <span id="aname"></span></p>
       <p style="margin:4px 0;"><b>Address:</b> <span id="aaddr"></span></p>
-      <p id="addr-note" class="small noprint" style="display:none;color:#9a6700;margin:4px 0;">Tip: Enter your postal address above (or fill it in before mailing) so the PIO can send the reply.</p>
-      <p id="acontact-row" style="margin:4px 0;display:none;"><b>Phone / Email:</b> <span id="acontact"></span></p>
       <p style="margin:4px 0;"><b>Date:</b> <span id="adate"></span></p>
       <p style="margin:20px 0 4px 0;"><b>Signature:</b> ________________________</p>
     </div>
@@ -284,10 +306,16 @@ async function ask(){
   const out=document.getElementById('out');
   const q=document.getElementById('q').value.trim();
   const applicant_name=document.getElementById('name').value.trim();
-  const applicant_address=document.getElementById('uaddr').value.trim();
-  const applicant_contact=document.getElementById('contact').value.trim();
+  const address=document.getElementById('uaddr').value.trim();
+  const city=document.getElementById('city').value.trim();
+  const pincode=document.getElementById('pincode').value.trim();
+  const ward=document.getElementById('ward').value.trim();
   cl.style.display='none';
   errBox.style.display='none';
+  if(!applicant_name||!address||!city||!pincode){
+    alert('Please fill in Applicant Name, Address (house/street), City, and Pincode.');
+    return;
+  }
   if(!q){
     out.style.display='none';
     cl.textContent='Please enter your question first.';
@@ -297,7 +325,7 @@ async function ask(){
   btn.disabled=true;
   btn.textContent='Drafting...';
   try{
-    const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,applicant_name,applicant_address,applicant_contact})});
+    const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,applicant_name,address,city,pincode,ward})});
     const raw=await r.text();
     let res={};
     try{res=JSON.parse(raw);}catch(_){}
@@ -317,9 +345,6 @@ async function ask(){
     document.getElementById('period').textContent=d.period;
     document.getElementById('aname').textContent=d.applicant_name;
     document.getElementById('aaddr').textContent=d.applicant_address;
-    document.getElementById('addr-note').style.display=applicant_address?'none':'block';
-    const cRow=document.getElementById('acontact-row');
-    if(applicant_contact){document.getElementById('acontact').textContent=d.applicant_contact;cRow.style.display='block';}else{cRow.style.display='none';}
     document.getElementById('adate').textContent=new Date().toLocaleDateString('en-IN');
     document.getElementById('cite').textContent='Citation: Section '+d.citation.section+' - quoted from the RTI Act text';
     document.getElementById('rp').textContent=d.reply_period||'thirty days';
