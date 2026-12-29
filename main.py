@@ -27,16 +27,16 @@ def identify_authority(question: str) -> list[dict]:
         "company", "distribution",
     }
     rules = [
-        ("panchayat", ["panchayat", "gram", "village", "rural", "sarpanch", "mandal"], 5),
-        ("municipal", ["road", "street", "flyover", "bridge", "pothole", "garbage", "ward", "municipal", "drainage", "streetlight", "सड़क", "वार्ड", "नगर", "कचरा"], 3),
-        ("water", ["water", "supply", "sewerage", "borewell", "पानी", "जल"], 3),
-        ("school", ["school", "education", "teacher", "student", "स्कूल", "विद्यालय", "शिक्षा", "मध्याह्न भोजन"], 3),
-        ("civil supplies", ["ration", "pds", "civil supplies", "राशन", "खाद्य"], 3),
-        ("power", ["electricity", "power", "current", "feeder", "transformer", "meter", "outage"], 3),
-        ("police", ["police", "fir", "complaint", "arrest", "detained", "custody", "challan"], 3),
-        ("medical", ["hospital", "clinic", "health", "medical", "doctor", "phc", "dmho"], 3),
-        ("collectorate", ["collector", "collectorate", "revenue", "mutation", "land record", "caste certificate", "tehsil"], 3),
-        ("income tax", ["income tax", "pan", "itr", "tds", "tax refund", "assessment"], 3),
+        ("panchayat", ["panchayat", "gram", "village", "rural", "sarpanch", "mandal", "పంచాయతీ", "గ్రామం", "గ్రామ", "సర్పంచ్", "మండలం", "gramam"], 5),
+        ("municipal", ["road", "street", "flyover", "bridge", "pothole", "garbage", "ward", "municipal", "drainage", "streetlight", "सड़क", "वार्ड", "नगर", "कचरा", "రోడ్డు", "రోడ్లు", "వార్డు", "వార్డ్", "మున్సిపల్", "చెత్త", "డ్రైనేజీ", "మరమ్మతు", "మరమ్మతులు", "roadlu", "roddulu"], 3),
+        ("water", ["water", "supply", "sewerage", "borewell", "पानी", "जल", "నీరు", "నీటి", "తాగునీరు", "బోరు", "మురుగునీరు", "neeru", "neellu"], 3),
+        ("school", ["school", "education", "teacher", "student", "स्कूल", "विद्यालय", "शिक्षा", "मध्याह्न भोजन", "పాఠశాల", "స్కూల్", "మధ్యాహ్న భోజనం", "ఉపాధ్యాయ", "విద్య", "schoolu"], 3),
+        ("civil supplies", ["ration", "pds", "civil supplies", "राशन", "खाद्य", "రేషన్", "ఆహార", "పౌర సరఫరా", "బియ్యం"], 3),
+        ("power", ["electricity", "power", "current", "feeder", "transformer", "meter", "outage", "విద్యుత్", "కరెంట్", "ట్రాన్స్‌ఫార్మర్", "మీటర్"], 3),
+        ("police", ["police", "fir", "complaint", "arrest", "detained", "custody", "challan", "పోలీస్", "ఫిర్యాదు", "అరెస్ట్", "అరెస్టు", "కస్టడీ"], 3),
+        ("medical", ["hospital", "clinic", "health", "medical", "doctor", "phc", "dmho", "ఆసుపత్రి", "వైద్య", "క్లినిక్", "డాక్టర్"], 3),
+        ("collectorate", ["collector", "collectorate", "revenue", "mutation", "land record", "caste certificate", "tehsil", "కలెక్టర్", "కలెక్టరేట్", "రెవెన్యూ", "భూమి"], 3),
+        ("income tax", ["income tax", "pan", "itr", "tds", "tax refund", "assessment", "ఆదాయపు పన్ను", "ఇన్కమ్ ట్యాక్స్"], 3),
     ]
     hits = []
     for a in auth:
@@ -110,6 +110,7 @@ class Ask(BaseModel):
     pincode: str
     ward: str = ""
     contact: str = ""
+    language: str = "en"
 
 
 class Extract(BaseModel):
@@ -119,13 +120,25 @@ class Extract(BaseModel):
     is_life_or_liberty: bool = False
 
 
-URGENT_WORDS = ("life", "liberty", "arrest", "detained", "custody", "जीवन", "स्वतंत्रता", "गिरफ्तार")
+URGENT_WORDS = (
+    "life", "liberty", "arrest", "detained", "custody",
+    "जीवन", "स्वतंत्रता", "गिरफ्तार",
+    "ప్రాణం", "జీవితం", "స్వేచ్ఛ", "అరెస్టు", "అరెస్ట్", "నిర్బంధం",
+)
 FALLBACK_MODEL = "gemini-2.5-flash-lite"
 
 
-def _extract_with_retry(q: str, ward: str = "") -> Extract:
+def _extract_with_retry(q: str, ward: str = "", language: str = "en") -> Extract:
     """Call Gemini Extract with one 1.5s retry on 503 ServerError, then fall back to flash-lite."""
     w = ward.strip()
+    lang = language.lower().strip() if language else "en"
+    lang_rule = {
+        "te": "7. Write information_sought and period in formal Telugu (తెలుగు), even if the input is transliterated Telugu or English, while keeping statutory section references and numeric years accurate (e.g., 2025-26).\n",
+        "hi": "7. Write information_sought and period in formal Hindi (हिन्दी), keeping statutory section references and numeric years accurate (e.g., 2025-26).\n",
+    }.get(
+        lang,
+        "7. Keep information_sought and period in the same language as the citizen question (do not translate; support English, Hindi, Telugu script, and transliterated Telugu/Hindi).\n",
+    )
     ward_rule = (
         f"4. The citizen specified Ward / area as '{w}'. Use '{w}' instead of '[Ward No.]' or '[Locality / Area Name]' "
         "in information_sought.\n"
@@ -140,7 +153,7 @@ def _extract_with_retry(q: str, ward: str = "") -> Extract:
         "with no specific location, department, or record requested (e.g., 'hello tell me how many road are there', "
         "'what is the color of road in telangana', 'what is machine learning', 'train timings').\n"
         "2. Set is_valid_rti=true for real requests for government records, budgets, contracts, work status, "
-        "FIR/arrest memos, ration distribution, or public service details (including Hindi queries).\n"
+        "FIR/arrest memos, ration distribution, or public service details (including Hindi, Telugu script, and transliterated Telugu queries).\n"
         "3. Convert relative time words like 'last year' or 'this year' into a specific financial year "
         "(e.g., 'financial year 2025-26').\n"
         f"{ward_rule}"
@@ -149,7 +162,7 @@ def _extract_with_retry(q: str, ward: str = "") -> Extract:
         "contractor details, completion status).\n"
         "6. If the question is too vague to determine what official record is wanted, set "
         "information_sought to a single item asking the citizen for the missing detail.\n"
-        "7. Keep information_sought and period in the same language as the citizen question (do not translate).\n"
+        f"{lang_rule}"
         "8. Set is_life_or_liberty=true only if the request concerns immediate life or personal liberty.\n"
         f"Citizen question: {q}"
     )
@@ -183,7 +196,7 @@ def ask(payload: Ask):
         )
 
     try:
-        ex = _extract_with_retry(q, payload.ward)
+        ex = _extract_with_retry(q, payload.ward, payload.language)
         if not ex.is_valid_rti:
             return {
                 "draft": None,
@@ -231,11 +244,15 @@ def ask(payload: Ask):
 
 
 PAGE = """<!doctype html>
-<html><head><meta charset="utf-8"><title>Adhikar — RTI Filing Assistant</title>
+<html lang="en"><head><meta charset="utf-8"><title>Adhikar — RTI Filing Assistant</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Telugu:wght@400;600&family=Noto+Serif+Telugu:wght@400;600&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--text:#1b1f23;--muted:#57606a;--border:#d0d7de;--accent:#0f4c81;--chip:#eef4fa}
 *{box-sizing:border-box}
-body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:18px 16px;line-height:1.45}
+body{font-family:'Noto Sans Telugu','Nirmala UI','Gautami',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:18px 16px;line-height:1.55}
+html[lang="te"] body,html[lang="te"] input,html[lang="te"] textarea,html[lang="te"] button{line-height:1.7}
 .wrap{max-width:740px;margin:0 auto}
 .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:18px 20px;box-shadow:0 2px 10px rgba(0,0,0,.04)}
 .hdr{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
@@ -246,24 +263,25 @@ h1{margin:0;font-size:25px;letter-spacing:-.3px}
 .lang-btn.active{background:var(--accent);color:#fff}
 label{display:block;font-size:12.5px;font-weight:600;color:#24292f;margin-bottom:4px}
 label .req{color:#cf222e}
-textarea,input{width:100%;font-family:inherit;font-size:14.5px;padding:8px 11px;border:1px solid var(--border);border-radius:6px;background:#fff;color:var(--text)}
-textarea{height:82px;resize:vertical}
+textarea,input{width:100%;font-family:inherit;font-size:14.5px;padding:9px 11px;border:1px solid var(--border);border-radius:6px;background:#fff;color:var(--text)}
+textarea{height:88px;resize:vertical}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
 .full{grid-column:1/-1}
 @media (max-width:600px){.grid{grid-template-columns:1fr}}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 7px 0}
-.chip{margin:0;padding:4px 10px;font-size:12px;font-weight:500;background:var(--chip);color:var(--accent);border:1px solid #c6daf0;border-radius:999px;cursor:pointer}
+.chip{margin:0;padding:5px 11px;font-size:12px;font-weight:500;background:var(--chip);color:var(--accent);border:1px solid #c6daf0;border-radius:999px;cursor:pointer;line-height:1.4}
 .chip:hover{background:#dfecf8}
 .actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:12px}
 button{font-family:inherit;font-size:14.5px;font-weight:600;padding:9px 18px;border:none;border-radius:6px;background:var(--accent);color:#fff;cursor:pointer}
 button:disabled{opacity:.65;cursor:not-allowed}
 .btn-sec{background:#24292f}
 .privacy{font-size:12px;color:var(--muted);margin:0}
+.lang-note{display:none;margin-top:10px;padding:8px 11px;border-radius:6px;background:#eef4fa;border:1px solid #c6daf0;color:#0f4c81;font-size:12.5px;line-height:1.55}
 .banner{display:none;margin-top:12px;padding:10px 12px;border-radius:8px;font-size:13.5px}
 .banner.warn{background:#fff8c5;border:1px solid #d4a72c;color:#4d3800}
 .banner.err{background:#ffebe9;border:1px solid #cf222e;color:#82071e}
 .urg-badge{display:none;margin-top:10px;padding:10px 12px;border-radius:6px;background:#ffebe9;border:1px solid #cf222e;color:#82071e;font-size:14px;font-weight:600}
-#out{display:none;margin-top:18px;background:#fff;border:1px solid var(--border);border-radius:10px;padding:28px;font-family:Georgia,serif;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+#out{display:none;margin-top:18px;background:#fff;border:1px solid var(--border);border-radius:10px;padding:28px;font-family:'Noto Serif Telugu','Noto Sans Telugu','Nirmala UI','Gautami',Georgia,serif;line-height:1.7;box-shadow:0 2px 10px rgba(0,0,0,.04)}
 #out h3{margin:4px 0;font-size:18px}
 .meta{margin-top:20px;padding-top:10px;border-top:1px solid #e5e7eb}
 .small{color:var(--muted);font-size:13px}
@@ -271,7 +289,7 @@ button:disabled{opacity:.65;cursor:not-allowed}
   body{background:#fff;padding:0;margin:0}
   .wrap{max-width:100%}
   .noprint{display:none !important}
-  #out{display:block;border:none;box-shadow:none;padding:0;margin:0;font-size:12pt}
+  #out{display:block;border:none;box-shadow:none;padding:0;margin:0;font-size:12pt;line-height:1.75}
 }
 </style></head>
 <body>
@@ -285,6 +303,7 @@ button:disabled{opacity:.65;cursor:not-allowed}
       <div class="lang-toggle" role="group" aria-label="Language">
         <button type="button" id="lang-en" class="lang-btn active" onclick="setLang('en')">EN</button>
         <button type="button" id="lang-hi" class="lang-btn" onclick="setLang('hi')">HI</button>
+        <button type="button" id="lang-te" class="lang-btn" onclick="setLang('te')">TE</button>
       </div>
     </div>
     <div class="grid">
@@ -326,6 +345,7 @@ button:disabled{opacity:.65;cursor:not-allowed}
       <button type="button" id="btn" onclick="ask()">Draft my application</button>
       <p id="privacy" class="privacy">Used only to draft your RTI application — not stored or shared.</p>
     </div>
+    <p id="sec6-note" class="lang-note"></p>
     <div id="clarify" class="banner warn"></div>
     <div id="err" class="banner err"></div>
   </div>
@@ -399,15 +419,39 @@ const I18N = {
       { label: 'सड़क मरम्मत और खर्च (वार्ड 12)', text: 'वार्ड 12 में वित्त वर्ष 2025-26 के दौरान सड़क मरम्मत कार्यों और कुल खर्च का विवरण दें।' },
       { label: 'राशन दुकान वितरण रिकॉर्ड', text: 'वित्त वर्ष 2025-26 में मेरे क्षेत्र की राशन दुकान का मासिक वितरण रिकॉर्ड और स्टॉक रजिस्टर दें।' },
       { label: 'स्कूल मध्याह्न भोजन रिकॉर्ड', text: 'हैदराबाद के सरकारी स्कूल में वित्त वर्ष 2025-26 के मध्याह्न भोजन रिकॉर्ड, मेनू और खर्च का विवरण दें।' }
-    ]
+    ],
+    sec6Note: ''
+  },
+  te: {
+    subtitle: 'మీ ప్రశ్న రాయండి — ప్రింట్ చేయడానికి సిద్ధంగా ఉన్న RTI దరఖాస్తు రూపొందుతుంది.',
+    name: 'దరఖాస్తుదారు పేరు', namePh: 'పూర్తి పేరు',
+    city: 'నగరం', cityPh: 'నగరం',
+    addr: 'చిరునామా (ఇంటి నం./వీధి)', addrPh: 'ఇంటి నంబర్, వీధి / కాలనీ',
+    pin: 'పిన్‌కోడ్', pinPh: 'పిన్‌కోడ్',
+    ward: 'వార్డు / ప్రాంతం (ఐచ్ఛికం)', wardPh: 'ఉదా: వార్డు 12, ఖైరతాబాద్',
+    q: 'మీ RTI ప్రశ్న', qPh: 'తెలుగు లేదా ట్రాన్స్‌లిటరేటెడ్ తెలుగులో అడగండి (ఉదా: ma ward lo enni roadlu repair chesaru?)',
+    contact: 'ఫోన్ లేదా ఈమెయిల్ (ఐచ్ఛికం)', contactPh: 'ఫోన్ నంబర్ లేదా ఈమెయిల్ (ఐచ్ఛికం)',
+    btn: 'దరఖాస్తు సిద్ధం చేయండి', btnBusy: 'సిద్ధమవుతోంది...',
+    privacy: 'మీ RTI దరఖాస్తు రూపొందించడానికి మాత్రమే ఉపయోగించబడుతుంది — నిల్వ లేదా పంచుకోబడదు.',
+    alertReq: 'దయచేసి దరఖాస్తుదారు పేరు, చిరునామా, నగరం మరియు పిన్‌కోడ్ నమోదు చేయండి.',
+    alertQ: 'దయచేసి ముందుగా మీ ప్రశ్నను రాయండి.',
+    printBtn: 'ప్రింట్ / PDF సేవ్ చేయండి', dlBtn: 'లేఖ డౌన్‌లోడ్ చేయండి',
+    chips: [
+      { label: 'రోడ్ల మరమ్మతులు & ఖర్చు (వార్డు 12)', text: 'వార్డు 12 లో 2025-26 ఆర్థిక సంవత్సరంలో GHMC చేసిన రోడ్ల మరమ్మతు పనులు మరియు మొత్తం ఖర్చు వివరాలు ఇవ్వండి.' },
+      { label: 'రేషన్ దుకాణ పంపిణీ రికార్డులు', text: '2025-26 ఆర్థిక సంవత్సరంలో మా ప్రాంతంలోని రేషన్ దుకాణ నెలవారీ పంపిణీ రికార్డులు మరియు స్టాక్ రిజిస్టర్ వివరాలు ఇవ్వండి.' },
+      { label: 'పాఠశాల మధ్యాహ్న భోజనం రికార్డులు', text: 'హైదరాబాద్‌లోని ప్రభుత్వ పాఠశాలలో 2025-26 ఆర్థిక సంవత్సరపు మధ్యాహ్న భోజన రికార్డులు, రోజువారీ మెనూ మరియు ఖర్చు వివరాలు ఇవ్వండి.' }
+    ],
+    sec6Note: 'RTI చట్టం, 2005 సెక్షన్ 6(1) ప్రకారం, తెలంగాణలోని రాష్ట్ర మరియు స్థానిక సంస్థలకు (ఉదా: GHMC) తెలుగులో (ప్రాంతీయ అధికారిక భాషలో) దరఖాస్తు చేయడం చెల్లుబాటు అవుతుంది.'
   }
 };
 let currentLang = 'en';
 function setLang(lang){
-  currentLang = lang === 'hi' ? 'hi' : 'en';
+  currentLang = (lang === 'hi' || lang === 'te') ? lang : 'en';
+  document.documentElement.lang = currentLang;
   const t = I18N[currentLang];
   document.getElementById('lang-en').classList.toggle('active', currentLang === 'en');
   document.getElementById('lang-hi').classList.toggle('active', currentLang === 'hi');
+  document.getElementById('lang-te').classList.toggle('active', currentLang === 'te');
   document.getElementById('subtitle').textContent = t.subtitle;
   document.getElementById('lbl-name').textContent = t.name;
   document.getElementById('name').placeholder = t.namePh;
@@ -427,6 +471,8 @@ function setLang(lang){
   document.getElementById('privacy').textContent = t.privacy;
   document.getElementById('print-btn').textContent = t.printBtn;
   document.getElementById('dl-btn').textContent = t.dlBtn;
+  const sn = document.getElementById('sec6-note');
+  if(t.sec6Note){ sn.textContent = t.sec6Note; sn.style.display = 'block'; } else { sn.style.display = 'none'; }
   const chipBtns = document.querySelectorAll('#chips .chip');
   t.chips.forEach((c, i) => { if(chipBtns[i]) chipBtns[i].textContent = c.label; });
 }
@@ -467,7 +513,7 @@ async function ask(){
   btn.disabled=true;
   btn.textContent=t.btnBusy;
   try{
-    const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,applicant_name,address,city,pincode,ward,contact})});
+    const r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,applicant_name,address,city,pincode,ward,contact,language:currentLang})});
     const raw=await r.text();
     let res={};
     try{res=JSON.parse(raw);}catch(_){}
@@ -509,8 +555,9 @@ async function ask(){
 function buildLetterHtml(){
   const clone=document.getElementById('out').cloneNode(true);
   clone.querySelectorAll('.noprint').forEach(el=>el.remove());
-  return '<!doctype html><html><head><meta charset="utf-8"><title>RTI Application</title>'
-    +'<style>body{font-family:Georgia,serif;max-width:740px;margin:32px auto;padding:0 16px;line-height:1.6;font-size:12pt;color:#111}'
+  return '<!doctype html><html lang="'+currentLang+'"><head><meta charset="utf-8"><title>RTI Application</title>'
+    +'<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+Telugu:wght@400;600&family=Noto+Sans+Telugu:wght@400;600&display=swap" rel="stylesheet">'
+    +'<style>body{font-family:"Noto Serif Telugu","Noto Sans Telugu","Nirmala UI","Gautami",Georgia,serif;max-width:740px;margin:32px auto;padding:0 16px;line-height:1.75;font-size:12pt;color:#111}'
     +'h3{margin:4px 0;font-size:14pt}.meta{margin-top:20px;padding-top:10px;border-top:1px solid #ccc;font-size:10.5pt;color:#444}'
     +'.urg-badge{margin-top:8px;padding:8px 10px;border:1px solid #cf222e;color:#82071e;font-weight:bold}'
     +'@media print{body{margin:0;padding:0;max-width:100%}}</style></head>'

@@ -19,16 +19,16 @@ def identify_authority(question: str) -> list[dict]:
         "company", "distribution",
     }
     rules = [
-        ("panchayat", ["panchayat", "gram", "village", "rural", "sarpanch", "mandal"], 5),
-        ("municipal", ["road", "street", "flyover", "bridge", "pothole", "garbage", "ward", "municipal", "drainage", "streetlight", "सड़क", "वार्ड", "नगर", "कचरा"], 3),
-        ("water", ["water", "supply", "sewerage", "borewell", "पानी", "जल"], 3),
-        ("school", ["school", "education", "teacher", "student", "स्कूल", "विद्यालय", "शिक्षा", "मध्याह्न भोजन"], 3),
-        ("civil supplies", ["ration", "pds", "civil supplies", "राशन", "खाद्य"], 3),
-        ("power", ["electricity", "power", "current", "feeder", "transformer", "meter", "outage"], 3),
-        ("police", ["police", "fir", "complaint", "arrest", "detained", "custody", "challan"], 3),
-        ("medical", ["hospital", "clinic", "health", "medical", "doctor", "phc", "dmho"], 3),
-        ("collectorate", ["collector", "collectorate", "revenue", "mutation", "land record", "caste certificate", "tehsil"], 3),
-        ("income tax", ["income tax", "pan", "itr", "tds", "tax refund", "assessment"], 3),
+        ("panchayat", ["panchayat", "gram", "village", "rural", "sarpanch", "mandal", "పంచాయతీ", "గ్రామం", "గ్రామ", "సర్పంచ్", "మండలం", "gramam"], 5),
+        ("municipal", ["road", "street", "flyover", "bridge", "pothole", "garbage", "ward", "municipal", "drainage", "streetlight", "सड़क", "वार्ड", "नगर", "कचरा", "రోడ్డు", "రోడ్లు", "వార్డు", "వార్డ్", "మున్సిపల్", "చెత్త", "డ్రైనేజీ", "మరమ్మతు", "మరమ్మతులు", "roadlu", "roddulu"], 3),
+        ("water", ["water", "supply", "sewerage", "borewell", "पानी", "जल", "నీరు", "నీటి", "తాగునీరు", "బోరు", "మురుగునీరు", "neeru", "neellu"], 3),
+        ("school", ["school", "education", "teacher", "student", "स्कूल", "विद्यालय", "शिक्षा", "मध्याह्न भोजन", "పాఠశాల", "స్కూల్", "మధ్యాహ్న భోజనం", "ఉపాధ్యాయ", "విద్య", "schoolu"], 3),
+        ("civil supplies", ["ration", "pds", "civil supplies", "राशन", "खाद्य", "రేషన్", "ఆహార", "పౌర సరఫరా", "బియ్యం"], 3),
+        ("power", ["electricity", "power", "current", "feeder", "transformer", "meter", "outage", "విద్యుత్", "కరెంట్", "ట్రాన్స్‌ఫార్మర్", "మీటర్"], 3),
+        ("police", ["police", "fir", "complaint", "arrest", "detained", "custody", "challan", "పోలీస్", "ఫిర్యాదు", "అరెస్ట్", "అరెస్టు", "కస్టడీ"], 3),
+        ("medical", ["hospital", "clinic", "health", "medical", "doctor", "phc", "dmho", "ఆసుపత్రి", "వైద్య", "క్లినిక్", "డాక్టర్"], 3),
+        ("collectorate", ["collector", "collectorate", "revenue", "mutation", "land record", "caste certificate", "tehsil", "కలెక్టర్", "కలెక్టరేట్", "రెవెన్యూ", "భూమి"], 3),
+        ("income tax", ["income tax", "pan", "itr", "tds", "tax refund", "assessment", "ఆదాయపు పన్ను", "ఇన్కమ్ ట్యాక్స్"], 3),
     ]
     hits = []
     for a in auth:
